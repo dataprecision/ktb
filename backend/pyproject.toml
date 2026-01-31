@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ktb"
+version = "0.1.0"
+description = "KTB — Ketav Trading Bot: Regime-aware multi-strategy crypto trading"
+requires-python = ">=3.11"
+dependencies = [
+    "ccxt>=4.4.80",
+    "TA-Lib>=0.4.28",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "redis[hiredis]>=5.0",
+    "pydantic>=2.5",
+    "pydantic-settings>=2.1",
+    "fastapi>=0.104",
+    "uvicorn[standard]>=0.24",
+    "numpy>=1.26",
+    "structlog>=23.2",
+    "typer>=0.9",
+    "httpx>=0.25",
+    "uvloop>=0.19",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=4.1",
+    "ruff>=0.1",
+    "mypy>=1.7",
+]
+
+[project.scripts]
+ktb = "ktb.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ktb"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-v --tb=short"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+plugins = ["pydantic.mypy"]
