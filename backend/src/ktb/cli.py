@@ -68,5 +68,52 @@ def check():
     asyncio.run(_check())
 
 
+@app.command()
+def fetch_data(
+    symbol: str = typer.Option("BTC/USDT", help="Trading pair"),
+    timeframe: str = typer.Option("4h", help="Candle timeframe: 1h, 4h, 1d"),
+    days: int = typer.Option(180, help="Number of days of history to fetch"),
+    funding: bool = typer.Option(False, help="Also fetch funding rates"),
+):
+    """Fetch historical OHLCV data from Binance and store in PostgreSQL."""
+    import asyncio
+
+    from ktb.data.schemas import Timeframe
+
+    tf = Timeframe(timeframe)
+
+    async def _fetch():
+        from ktb.data.candle_store import CandleStore
+        from ktb.data.fetcher import BinanceDataFetcher, compute_date_range
+        from ktb.models.base import async_session_factory
+
+        since, until = compute_date_range(days)
+        fetcher = BinanceDataFetcher()
+
+        try:
+            typer.echo(f"Fetching {symbol} {timeframe} candles for last {days} days...")
+            candles = await fetcher.fetch_ohlcv(symbol, tf, since, until)
+            typer.echo(f"Fetched {len(candles)} candles from Binance")
+
+            async with async_session_factory() as session:
+                store = CandleStore(session)
+                inserted = await store.bulk_upsert_candles(candles)
+                total = await store.get_candle_count(symbol, tf)
+                typer.echo(f"Inserted {inserted} new candles (total in DB: {total})")
+
+                if funding:
+                    typer.echo(f"Fetching {symbol} funding rates...")
+                    rates = await fetcher.fetch_funding_rates(symbol, since, until)
+                    typer.echo(f"Fetched {len(rates)} funding rate records")
+                    fr_inserted = await store.bulk_upsert_funding_rates(rates)
+                    typer.echo(f"Inserted {fr_inserted} new funding rate records")
+        finally:
+            await fetcher.close()
+
+        typer.echo("Done.")
+
+    asyncio.run(_fetch())
+
+
 if __name__ == "__main__":
     app()
