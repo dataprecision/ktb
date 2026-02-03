@@ -1,0 +1,42 @@
+name: v2
+description: "Anti-whipsaw + ATR grid + relaxed momentum — 40/40/10 split"
+
+capital:
+  initial: 3000.0
+  grid: 1200.0
+  momentum: 1200.0
+  arb: 300.0
+
+regime:
+  switch_to_threshold: 75
+  stay_threshold: 35
+  confirm_candles: 3
+  min_hold_bars: 18
+  score_smooth_window: 6
+
+grid:
+  grid_range_pct: 0.10
+  num_levels: 35
+  recalibrate_hours: 24
+  recalibrate_shift_pct: 0.08
+  stop_loss_pct: 0.08
+  min_range_pct: 0.04
+  max_range_pct: 0.12
+  atr_range_mult: 6.0
+
+momentum:
+  max_leverage: 3
+  risk_per_trade_pct: 0.02
+  stop_atr_mult: 1.5
+  trail_atr_mult: 2.0
+  trail_activate_atr: 1.0
+  rsi_lower: 25
+  rsi_upper: 75
+  volume_mult: 0.8
+  continuation_adx: 30
+  continuation_ema_sep: 0.003
+
+funding_arb:
+  entry_rate_threshold: 0.00005
+  exit_rate_threshold: 0.0
+  exit_consecutive_periods: 3

@@ -19,12 +19,14 @@ class FundingArbStrategy(BaseStrategy):
     def __init__(
         self,
         symbol: str = "BTC/USDT",
-        capital: float = 200.0,
-        entry_rate_threshold: float = 0.0001,  # 0.01%
+        perp_symbol: str = "BTC/USDT:USDT",
+        capital: float = 300.0,
+        entry_rate_threshold: float = 0.00005,  # 0.005%
         exit_rate_threshold: float = 0.0,  # 0%
         exit_consecutive_periods: int = 3,
     ):
         self.symbol = symbol
+        self.perp_symbol = perp_symbol
         self.capital = capital
         self.entry_rate_threshold = entry_rate_threshold
         self.exit_rate_threshold = exit_rate_threshold
@@ -57,7 +59,11 @@ class FundingArbStrategy(BaseStrategy):
         current_price: float,
         timestamp: datetime,
     ) -> list[Order]:
-        """Check funding rate and decide to enter/exit."""
+        """Check funding rate and decide to enter/exit.
+
+        Delta-neutral: buy spot + sell perp simultaneously.
+        When funding rate is positive, shorts receive funding payments.
+        """
         orders: list[Order] = []
 
         if not self.in_position:
@@ -66,12 +72,25 @@ class FundingArbStrategy(BaseStrategy):
                 half_capital = self.capital / 2
                 amount = half_capital / current_price
 
-                # Buy spot
+                # Buy spot (hedge leg)
                 orders.append(
                     Order(
                         id="",
                         symbol=self.symbol,
                         side=OrderSide.BUY,
+                        type=OrderType.MARKET,
+                        amount=amount,
+                        strategy=self.name,
+                        timestamp=timestamp,
+                    )
+                )
+
+                # Short perp (funding collection leg)
+                orders.append(
+                    Order(
+                        id="",
+                        symbol=self.perp_symbol,
+                        side=OrderSide.SELL,
                         type=OrderType.MARKET,
                         amount=amount,
                         strategy=self.name,
@@ -95,11 +114,24 @@ class FundingArbStrategy(BaseStrategy):
 
             # Exit after N consecutive negative periods
             if self.negative_rate_count >= self.exit_consecutive_periods:
+                # Close spot long
                 orders.append(
                     Order(
                         id="",
                         symbol=self.symbol,
                         side=OrderSide.SELL,
+                        type=OrderType.MARKET,
+                        amount=self.position_amount,
+                        strategy=self.name,
+                        timestamp=timestamp,
+                    )
+                )
+                # Close perp short
+                orders.append(
+                    Order(
+                        id="",
+                        symbol=self.perp_symbol,
+                        side=OrderSide.BUY,
                         type=OrderType.MARKET,
                         amount=self.position_amount,
                         strategy=self.name,

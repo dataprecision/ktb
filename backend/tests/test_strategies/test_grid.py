@@ -12,7 +12,7 @@ from ktb.strategies.grid import GridStrategy
 
 @pytest.fixture
 def grid():
-    return GridStrategy(symbol="BTC/USDT", capital=2200.0, num_levels=10)
+    return GridStrategy(symbol="BTC/USDT", capital=1200.0, num_levels=10)
 
 
 @pytest.fixture
@@ -51,8 +51,10 @@ class TestGridCalibration:
         ts = datetime(2025, 7, 1)
         grid.on_candle(0, ts, 50000, 51000, 49000, 50000, 100, dummy_indicators)
         assert len(grid.grid_levels) == 10
-        assert grid.grid_levels[0] == pytest.approx(45000, rel=0.01)
-        assert grid.grid_levels[-1] == pytest.approx(55000, rel=0.01)
+        # ATR-adaptive range: 6 * 1000 / 50000 = 0.12, clamped to max 0.12
+        # Bottom: 50000 * 0.88 = 44000, Top: 50000 * 1.12 = 56000
+        assert grid.grid_levels[0] == pytest.approx(44000, rel=0.01)
+        assert grid.grid_levels[-1] == pytest.approx(56000, rel=0.01)
 
     def test_buy_orders_placed_below_price(self, grid, dummy_indicators):
         grid.activate()
@@ -68,9 +70,9 @@ class TestGridCalibration:
         orders = grid.on_candle(0, ts, 50000, 51000, 49000, 50000, 100, dummy_indicators)
         stop_orders = [o for o in orders if o.stop_price is not None]
         assert len(stop_orders) == 1
-        # Stop should be 15% below grid bottom
-        grid_bottom = 45000
-        expected_stop = grid_bottom * (1 - 0.15)
+        # Stop should be 8% below grid bottom (44000)
+        grid_bottom = 44000
+        expected_stop = grid_bottom * (1 - 0.08)
         assert stop_orders[0].stop_price == pytest.approx(expected_stop, rel=0.01)
 
 
@@ -87,11 +89,11 @@ class TestGridRecalibration:
         ts1 = datetime(2025, 7, 1)
         grid.on_candle(0, ts1, 50000, 51000, 49000, 50000, 100, dummy_indicators)
 
-        # Shift price >5% from center
+        # Shift price >8% from center (55000/50000 = 10% shift)
         ts2 = datetime(2025, 7, 1, 4)
-        orders = grid.on_candle(1, ts2, 54000, 55000, 53000, 54000, 100, dummy_indicators)
+        orders = grid.on_candle(1, ts2, 55000, 56000, 54000, 55000, 100, dummy_indicators)
         assert len(orders) > 0  # Recalibration triggered
-        assert grid.center_price == 54000
+        assert grid.center_price == 55000
 
 
 class TestGridOnFill:

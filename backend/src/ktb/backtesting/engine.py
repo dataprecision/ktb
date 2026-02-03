@@ -12,6 +12,8 @@ Event loop per candle:
 9. Record equity, regime, trades
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -19,6 +21,7 @@ import numpy as np
 
 from ktb.backtesting.metrics import BacktestMetrics, compute_metrics
 from ktb.backtesting.simulated_exchange import SimulatedExchange
+from ktb.config.versions import StrategyVersion
 from ktb.data.schemas import CandleSchema, Timeframe
 from ktb.indicators.engine import IndicatorEngine, IndicatorResult
 from ktb.regime.detector import RegimeDetector
@@ -35,11 +38,12 @@ class BacktestConfig:
     """Configuration for a backtest run."""
 
     initial_capital: float = 3000.0
-    grid_capital: float = 2200.0
-    momentum_capital: float = 400.0
-    arb_capital: float = 200.0
+    grid_capital: float = 1200.0
+    momentum_capital: float = 1200.0
+    arb_capital: float = 300.0
     start_date: datetime | None = None
     end_date: datetime | None = None
+    version: StrategyVersion | None = None
 
 
 @dataclass
@@ -80,23 +84,62 @@ class BacktestEngine:
         # Initialize components
         exchange = SimulatedExchange(self.config.initial_capital)
         indicator_engine = IndicatorEngine()
-        regime_detector = RegimeDetector()
+        v = self.config.version
+
+        if v:
+            regime_detector = RegimeDetector(
+                switch_to_threshold=v.regime.switch_to_threshold,
+                stay_threshold=v.regime.stay_threshold,
+                confirm_candles=v.regime.confirm_candles,
+                min_hold_bars=v.regime.min_hold_bars,
+                score_smooth_window=v.regime.score_smooth_window,
+            )
+        else:
+            regime_detector = RegimeDetector()
+
         risk_manager = RiskManager()
         regime_state = RegimeState(current=MarketRegime.RANGING)
 
         # Initialize strategies
-        grid = GridStrategy(
-            symbol=candles[0].symbol,
-            capital=self.config.grid_capital,
-        )
-        momentum = MomentumStrategy(
-            symbol=candles[0].symbol,
-            capital=self.config.momentum_capital,
-        )
-        funding_arb = FundingArbStrategy(
-            symbol=candles[0].symbol,
-            capital=self.config.arb_capital,
-        )
+        symbol = candles[0].symbol
+        if v:
+            grid = GridStrategy(
+                symbol=symbol,
+                capital=self.config.grid_capital,
+                grid_range_pct=v.grid.grid_range_pct,
+                num_levels=v.grid.num_levels,
+                recalibrate_hours=v.grid.recalibrate_hours,
+                recalibrate_shift_pct=v.grid.recalibrate_shift_pct,
+                stop_loss_pct=v.grid.stop_loss_pct,
+                min_range_pct=v.grid.min_range_pct,
+                max_range_pct=v.grid.max_range_pct,
+                atr_range_mult=v.grid.atr_range_mult,
+            )
+            momentum = MomentumStrategy(
+                symbol=symbol,
+                capital=self.config.momentum_capital,
+                max_leverage=v.momentum.max_leverage,
+                risk_per_trade_pct=v.momentum.risk_per_trade_pct,
+                stop_atr_mult=v.momentum.stop_atr_mult,
+                trail_atr_mult=v.momentum.trail_atr_mult,
+                trail_activate_atr=v.momentum.trail_activate_atr,
+                rsi_lower=v.momentum.rsi_lower,
+                rsi_upper=v.momentum.rsi_upper,
+                volume_mult=v.momentum.volume_mult,
+                continuation_adx=v.momentum.continuation_adx,
+                continuation_ema_sep=v.momentum.continuation_ema_sep,
+            )
+            funding_arb = FundingArbStrategy(
+                symbol=symbol,
+                capital=self.config.arb_capital,
+                entry_rate_threshold=v.funding_arb.entry_rate_threshold,
+                exit_rate_threshold=v.funding_arb.exit_rate_threshold,
+                exit_consecutive_periods=v.funding_arb.exit_consecutive_periods,
+            )
+        else:
+            grid = GridStrategy(symbol=symbol, capital=self.config.grid_capital)
+            momentum = MomentumStrategy(symbol=symbol, capital=self.config.momentum_capital)
+            funding_arb = FundingArbStrategy(symbol=symbol, capital=self.config.arb_capital)
 
         # Start with grid active (default RANGING regime)
         grid.activate()

@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from ktb.config.settings import settings
 from ktb.models.base import Base
+from ktb.models.candle import Candle, FundingRate  # noqa: F401
+from ktb.models.sentiment import SentimentIndex  # noqa: F401
+from ktb.models.cycle_indicator import CycleIndicator  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)

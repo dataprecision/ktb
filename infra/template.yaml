@@ -1,0 +1,180 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  KTB Signal-Gated Momentum Strategy — Lambda + DynamoDB.
+  BTC/USDT + ETH/USDT spot, triggered every 12h.
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 60
+    MemorySize: 512
+    Architectures:
+      - arm64
+
+Parameters:
+  Stage:
+    Type: String
+    Default: testnet
+    AllowedValues:
+      - testnet
+      - mainnet
+    Description: Deployment stage — testnet or mainnet
+  NotifyEmail:
+    Type: String
+    Default: ketavsharma@gmail.com
+    Description: Email address for trade summary notifications
+  ExistingSNSTopicArn:
+    Type: String
+    Default: ""
+    Description: Optional — ARN of existing SNS topic to reuse. If empty, creates a new one.
+
+Resources:
+  # ------------------------------------------------------------------
+  # Lambda Function
+  # ------------------------------------------------------------------
+  TradingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "ktb-trading-${Stage}"
+      Handler: handler.lambda_handler
+      CodeUri: ../lambda/
+      Description: Signal-gated momentum strategy — runs every 12h
+      Environment:
+        Variables:
+          BINANCE_SECRET_ARN: !Ref BinanceSecret
+          TESTNET: !If [IsTestnet, "true", "false"]
+          STATE_TABLE: !Ref StateTable
+          TRADES_TABLE: !Ref TradesTable
+          SNS_TOPIC_ARN: !If [CreateSNSTopic, !Ref NotificationTopic, !Ref ExistingSNSTopicArn]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TradesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref StateTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !If [CreateSNSTopic, !Ref NotificationTopic, !Ref ExistingSNSTopicArn]
+        - Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+              Resource: !Ref BinanceSecret
+      Events:
+        TwelveHourTrigger:
+          Type: Schedule
+          Properties:
+            Schedule: "cron(0 0,12 * * ? *)"
+            Description: "Trigger every 12h at 00:00 and 12:00 UTC"
+            Enabled: true
+
+  # ------------------------------------------------------------------
+  # DynamoDB Tables
+  # ------------------------------------------------------------------
+  TradesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "ktb-trades-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: coin
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      AttributeDefinitions:
+        - AttributeName: coin
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  StateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "ktb-state-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: coin
+          KeyType: HASH
+      AttributeDefinitions:
+        - AttributeName: coin
+          AttributeType: S
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ------------------------------------------------------------------
+  # Secrets Manager
+  # ------------------------------------------------------------------
+  BinanceSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "ktb/binance/${Stage}"
+      Description: "Binance API credentials for KTB trading bot"
+      SecretString: '{"api_key": "REPLACE_ME", "api_secret": "REPLACE_ME"}'
+
+  # ------------------------------------------------------------------
+  # SNS Notifications
+  # ------------------------------------------------------------------
+  NotificationTopic:
+    Type: AWS::SNS::Topic
+    Condition: CreateSNSTopic
+    Properties:
+      TopicName: !Sub "ktb-notifications-${Stage}"
+      DisplayName: !Sub "KTB Trading Bot (${Stage})"
+
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: CreateSNSTopic
+    Properties:
+      Protocol: email
+      Endpoint: !Ref NotifyEmail
+      TopicArn: !Ref NotificationTopic
+
+  # ------------------------------------------------------------------
+  # CloudWatch Alarms
+  # ------------------------------------------------------------------
+  TradingFunctionErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "ktb-trading-errors-${Stage}"
+      AlarmDescription: "Alert when Lambda function errors occur"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref TradingFunction
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Conditions:
+  IsTestnet: !Equals [!Ref Stage, "testnet"]
+  CreateSNSTopic: !Equals [!Ref ExistingSNSTopicArn, ""]
+
+Outputs:
+  TradingFunctionArn:
+    Description: "Lambda function ARN"
+    Value: !GetAtt TradingFunction.Arn
+
+  TradesTableName:
+    Description: "DynamoDB trades table name"
+    Value: !Ref TradesTable
+
+  StateTableName:
+    Description: "DynamoDB state table name"
+    Value: !Ref StateTable
+
+  BinanceSecretArn:
+    Description: "Secrets Manager ARN for Binance credentials"
+    Value: !Ref BinanceSecret
+
+  NotificationTopicArn:
+    Condition: CreateSNSTopic
+    Description: "SNS topic for email notifications"
+    Value: !Ref NotificationTopic

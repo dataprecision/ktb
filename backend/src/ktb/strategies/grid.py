@@ -7,6 +7,8 @@ Stop loss at -15% below grid bottom.
 
 from datetime import datetime, timedelta
 
+import numpy as np
+
 from ktb.exchange.interface import Fill, Order, OrderSide, OrderType
 from ktb.indicators.engine import IndicatorResult
 from ktb.strategies.base import BaseStrategy
@@ -20,12 +22,15 @@ class GridStrategy(BaseStrategy):
     def __init__(
         self,
         symbol: str = "BTC/USDT",
-        capital: float = 2200.0,
+        capital: float = 1200.0,
         grid_range_pct: float = 0.10,
         num_levels: int = 35,
         recalibrate_hours: int = 24,
-        recalibrate_shift_pct: float = 0.05,
-        stop_loss_pct: float = 0.15,
+        recalibrate_shift_pct: float = 0.08,
+        stop_loss_pct: float = 0.08,
+        min_range_pct: float = 0.04,
+        max_range_pct: float = 0.12,
+        atr_range_mult: float = 6.0,
     ):
         self.symbol = symbol
         self.capital = capital
@@ -34,6 +39,9 @@ class GridStrategy(BaseStrategy):
         self.recalibrate_hours = recalibrate_hours
         self.recalibrate_shift_pct = recalibrate_shift_pct
         self.stop_loss_pct = stop_loss_pct
+        self.min_range_pct = min_range_pct
+        self.max_range_pct = max_range_pct
+        self.atr_range_mult = atr_range_mult
 
         self.center_price: float | None = None
         self.grid_levels: list[float] = []
@@ -45,13 +53,20 @@ class GridStrategy(BaseStrategy):
         self._pending_sells: list[Order] = []  # Sell orders to submit on next candle
         self._grid_spacing: float = 0.0  # Spacing between grid levels
 
-    def _calibrate(self, price: float, timestamp: datetime) -> list[Order]:
+    def _calibrate(self, price: float, timestamp: datetime, atr: float | None = None) -> list[Order]:
         """Set grid center and create buy/sell levels."""
         self.center_price = price
         self.last_calibration = timestamp
 
-        low_price = price * (1 - self.grid_range_pct)
-        high_price = price * (1 + self.grid_range_pct)
+        # ATR-adaptive grid range
+        if atr is not None and not np.isnan(atr) and price > 0:
+            dynamic_range = self.atr_range_mult * atr / price
+            effective_range = max(self.min_range_pct, min(self.max_range_pct, dynamic_range))
+        else:
+            effective_range = self.grid_range_pct
+
+        low_price = price * (1 - effective_range)
+        high_price = price * (1 + effective_range)
         step = (high_price - low_price) / (self.num_levels - 1)
         self._grid_spacing = step / price  # As a percentage
 
@@ -114,9 +129,12 @@ class GridStrategy(BaseStrategy):
             orders.extend(self._pending_sells)
             self._pending_sells = []
 
+        # Get ATR for adaptive grid range
+        atr = indicators.atr[idx] if idx < len(indicators.atr) else None
+
         # Initial calibration
         if self.center_price is None:
-            return self._calibrate(close, ts)
+            return self._calibrate(close, ts, atr=atr)
 
         # Check recalibration: time-based or price-shift-based
         needs_recalibration = False
@@ -129,7 +147,7 @@ class GridStrategy(BaseStrategy):
 
         if needs_recalibration:
             self._filled_buys.clear()
-            return self._calibrate(close, ts)
+            return self._calibrate(close, ts, atr=atr)
 
         return orders
 

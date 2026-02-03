@@ -12,10 +12,19 @@ from ktb.regime.types import MarketRegime, RegimeScores, RegimeState
 class RegimeDetector:
     """Detect market regime from indicator data with hysteresis."""
 
-    # Hysteresis thresholds
-    SWITCH_TO_THRESHOLD = 70  # New regime score must exceed this
-    STAY_THRESHOLD = 40  # Current regime score must drop below this
-    CONFIRM_CANDLES = 2  # Consecutive candles needed to confirm switch
+    def __init__(
+        self,
+        switch_to_threshold: int = 75,
+        stay_threshold: int = 35,
+        confirm_candles: int = 3,
+        min_hold_bars: int = 18,
+        score_smooth_window: int = 6,
+    ):
+        self.SWITCH_TO_THRESHOLD = switch_to_threshold
+        self.STAY_THRESHOLD = stay_threshold
+        self.CONFIRM_CANDLES = confirm_candles
+        self.MIN_HOLD_BARS = min_hold_bars
+        self.SCORE_SMOOTH_WINDOW = score_smooth_window
 
     def score(self, indicators: IndicatorResult, idx: int) -> RegimeScores:
         """Score all regimes at a specific candle index.
@@ -232,16 +241,47 @@ class RegimeDetector:
         Returns a new RegimeState (or the same one if no change).
         """
         scores = self.score(indicators, idx)
+
+        # Build new state, copying score history and hold counter
         new_state = RegimeState(
             current=state.current,
             scores=scores,
             consecutive_confirms=state.consecutive_confirms,
             pending_regime=state.pending_regime,
+            score_history_ranging=list(state.score_history_ranging),
+            score_history_up=list(state.score_history_up),
+            score_history_down=list(state.score_history_down),
+            bars_in_current_regime=state.bars_in_current_regime + 1,
         )
 
-        candidate = scores.winner
-        candidate_score = scores.winner_score
-        current_score = _regime_score(scores, state.current)
+        # Append raw scores to history, keep last SCORE_SMOOTH_WINDOW
+        w = self.SCORE_SMOOTH_WINDOW
+        new_state.score_history_ranging.append(scores.ranging)
+        new_state.score_history_ranging = new_state.score_history_ranging[-w:]
+        new_state.score_history_up.append(scores.trending_up)
+        new_state.score_history_up = new_state.score_history_up[-w:]
+        new_state.score_history_down.append(scores.trending_down)
+        new_state.score_history_down = new_state.score_history_down[-w:]
+
+        # Use smoothed scores for switching decisions
+        smooth_ranging = float(np.mean(new_state.score_history_ranging))
+        smooth_up = float(np.mean(new_state.score_history_up))
+        smooth_down = float(np.mean(new_state.score_history_down))
+
+        smooth_scores = {
+            MarketRegime.RANGING: smooth_ranging,
+            MarketRegime.TRENDING_UP: smooth_up,
+            MarketRegime.TRENDING_DOWN: smooth_down,
+        }
+        candidate = max(smooth_scores, key=smooth_scores.get)  # type: ignore[arg-type]
+        candidate_score = smooth_scores[candidate]
+        current_score = smooth_scores[state.current]
+
+        # Enforce minimum hold period before allowing any switch
+        if new_state.bars_in_current_regime < self.MIN_HOLD_BARS:
+            new_state.pending_regime = None
+            new_state.consecutive_confirms = 0
+            return new_state
 
         # If candidate is different from current
         if candidate != state.current:
@@ -258,6 +298,7 @@ class RegimeDetector:
                     new_state.current = candidate
                     new_state.pending_regime = None
                     new_state.consecutive_confirms = 0
+                    new_state.bars_in_current_regime = 0  # Reset hold counter
             else:
                 # In dead zone or current still strong — no switch
                 new_state.pending_regime = None

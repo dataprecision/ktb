@@ -43,6 +43,24 @@ class IndicatorResult:
     sma_volume_20: np.ndarray  # SMA of volume, period 20
     sma_atr_20: np.ndarray  # SMA of ATR(14), period 20
 
+    # MACD
+    macd: np.ndarray          # MACD line (EMA12 - EMA26)
+    macd_signal: np.ndarray   # Signal line (EMA9 of MACD)
+    macd_hist: np.ndarray     # Histogram (MACD - signal)
+
+    # Stochastic Oscillator
+    stoch_k: np.ndarray  # %K (14,3,3)
+    stoch_d: np.ndarray  # %D (signal)
+
+    # Rate of Change
+    roc: np.ndarray  # ROC(10) — 10-period % change
+
+    # On-Balance Volume
+    obv: np.ndarray
+
+    # VWAP (cumulative, resets daily for intraday — for daily data, rolling)
+    vwap: np.ndarray
+
 
 class IndicatorEngine:
     """Computes all required technical indicators on OHLCV data."""
@@ -99,6 +117,31 @@ class IndicatorEngine:
         # SMA of ATR (20 period) — for high-volatility detection
         sma_atr_20 = talib.SMA(atr, timeperiod=20)
 
+        # MACD (12, 26, 9)
+        macd, macd_signal, macd_hist = talib.MACD(
+            close, fastperiod=12, slowperiod=26, signalperiod=9
+        )
+
+        # Stochastic Oscillator (14, 3, 3)
+        stoch_k, stoch_d = talib.STOCH(
+            high, low, close,
+            fastk_period=14, slowk_period=3, slowk_matype=0,
+            slowd_period=3, slowd_matype=0,
+        )
+
+        # Rate of Change (10-period)
+        roc = talib.ROC(close, timeperiod=10)
+
+        # On-Balance Volume
+        obv = talib.OBV(close, volume)
+
+        # VWAP — rolling 20-period VWAP (cumulative for daily data)
+        typical_price = (high + low + close) / 3.0
+        cum_tp_vol = np.nancumsum(typical_price * volume)
+        cum_vol = np.nancumsum(volume)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vwap = np.where(cum_vol > 0, cum_tp_vol / cum_vol, np.nan)
+
         return IndicatorResult(
             ema_9=ema_9,
             ema_21=ema_21,
@@ -114,4 +157,12 @@ class IndicatorEngine:
             bb_width=bb_width,
             sma_volume_20=sma_volume_20,
             sma_atr_20=sma_atr_20,
+            macd=macd,
+            macd_signal=macd_signal,
+            macd_hist=macd_hist,
+            stoch_k=stoch_k,
+            stoch_d=stoch_d,
+            roc=roc,
+            obv=obv,
+            vwap=vwap,
         )

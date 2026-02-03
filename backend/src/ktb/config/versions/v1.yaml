@@ -1,0 +1,42 @@
+name: v1
+description: "Original params — 73/13/7 capital split, tight RSI, high arb threshold"
+
+capital:
+  initial: 3000.0
+  grid: 2200.0
+  momentum: 400.0
+  arb: 200.0
+
+regime:
+  switch_to_threshold: 65
+  stay_threshold: 40
+  confirm_candles: 2
+  min_hold_bars: 6
+  score_smooth_window: 3
+
+grid:
+  grid_range_pct: 0.10
+  num_levels: 35
+  recalibrate_hours: 24
+  recalibrate_shift_pct: 0.05
+  stop_loss_pct: 0.15
+  min_range_pct: 0.04
+  max_range_pct: 0.12
+  atr_range_mult: 4.0
+
+momentum:
+  max_leverage: 3
+  risk_per_trade_pct: 0.02
+  stop_atr_mult: 1.5
+  trail_atr_mult: 2.0
+  trail_activate_atr: 1.0
+  rsi_lower: 30
+  rsi_upper: 70
+  volume_mult: 1.0
+  continuation_adx: 30
+  continuation_ema_sep: 0.003
+
+funding_arb:
+  entry_rate_threshold: 0.0001
+  exit_rate_threshold: 0.0
+  exit_consecutive_periods: 3

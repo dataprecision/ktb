@@ -44,3 +44,9 @@ class RegimeState:
     scores: RegimeScores = field(default_factory=RegimeScores)
     consecutive_confirms: int = 0
     pending_regime: MarketRegime | None = None
+    # Score smoothing history (last 6 bars)
+    score_history_ranging: list[float] = field(default_factory=list)
+    score_history_up: list[float] = field(default_factory=list)
+    score_history_down: list[float] = field(default_factory=list)
+    # Minimum hold period counter
+    bars_in_current_regime: int = 0

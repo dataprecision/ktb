@@ -31,10 +31,10 @@ class Settings(BaseSettings):
 
     # Trading
     initial_capital: float = Field(default=3000.0, description="Initial capital in USDT")
-    grid_allocation_pct: float = Field(default=0.73, description="Grid strategy allocation %")
-    momentum_allocation_pct: float = Field(default=0.13, description="Momentum strategy allocation %")
-    arb_allocation_pct: float = Field(default=0.07, description="Funding arb allocation %")
-    reserve_pct: float = Field(default=0.07, description="Cash reserve %")
+    grid_allocation_pct: float = Field(default=0.40, description="Grid strategy allocation %")
+    momentum_allocation_pct: float = Field(default=0.40, description="Momentum strategy allocation %")
+    arb_allocation_pct: float = Field(default=0.10, description="Funding arb allocation %")
+    reserve_pct: float = Field(default=0.10, description="Cash reserve %")
 
     # Risk
     max_leverage: int = Field(default=3, description="Maximum leverage on any position")

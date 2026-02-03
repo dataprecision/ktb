@@ -21,12 +21,17 @@ class MomentumStrategy(BaseStrategy):
     def __init__(
         self,
         symbol: str = "SOL/USDT",
-        capital: float = 400.0,
+        capital: float = 1200.0,
         max_leverage: int = 3,
         risk_per_trade_pct: float = 0.02,
         stop_atr_mult: float = 1.5,
         trail_atr_mult: float = 2.0,
         trail_activate_atr: float = 1.0,
+        rsi_lower: int = 25,
+        rsi_upper: int = 75,
+        volume_mult: float = 0.8,
+        continuation_adx: int = 30,
+        continuation_ema_sep: float = 0.003,
     ):
         self.symbol = symbol
         self.capital = capital
@@ -35,6 +40,11 @@ class MomentumStrategy(BaseStrategy):
         self.stop_atr_mult = stop_atr_mult
         self.trail_atr_mult = trail_atr_mult
         self.trail_activate_atr = trail_activate_atr
+        self.rsi_lower = rsi_lower
+        self.rsi_upper = rsi_upper
+        self.volume_mult = volume_mult
+        self.continuation_adx = continuation_adx
+        self.continuation_ema_sep = continuation_ema_sep
 
         self.active = False
         self.in_position = False
@@ -66,12 +76,12 @@ class MomentumStrategy(BaseStrategy):
 
         ema9 = indicators.ema_9[idx]
         ema21 = indicators.ema_21[idx]
-        ema200 = indicators.ema_200[idx]
         rsi = indicators.rsi[idx]
         atr = indicators.atr[idx]
+        adx = indicators.adx[idx]
         sma_vol = indicators.sma_volume_20[idx]
 
-        if any(np.isnan(x) for x in [ema9, ema21, ema200, rsi, atr]):
+        if any(np.isnan(x) for x in [ema9, ema21, rsi, atr]):
             return []
 
         # Manage existing position
@@ -95,19 +105,33 @@ class MomentumStrategy(BaseStrategy):
         bearish_cross = prev_ema9 >= prev_ema21 and ema9 < ema21
 
         # Volume filter
-        volume_ok = not np.isnan(sma_vol) and volume > sma_vol
+        volume_ok = not np.isnan(sma_vol) and volume > sma_vol * self.volume_mult
 
-        # Long entry
-        if bullish_cross and close > ema200 and 30 < rsi < 70 and volume_ok:
+        # RSI filter
+        rsi_ok = self.rsi_lower < rsi < self.rsi_upper
+
+        # Long entry (EMA200 filter removed — EMA9/EMA21 cross provides direction)
+        if bullish_cross and rsi_ok and volume_ok:
             order = self._enter_long(close, atr, ts)
             if order:
                 orders.append(order)
 
         # Short entry
-        elif bearish_cross and close < ema200 and 30 < rsi < 70 and volume_ok:
+        elif bearish_cross and rsi_ok and volume_ok:
             order = self._enter_short(close, atr, ts)
             if order:
                 orders.append(order)
+
+        # Momentum continuation: re-entry when ADX strong and EMAs clearly separated
+        elif not np.isnan(adx) and adx > self.continuation_adx and volume_ok and rsi_ok:
+            if ema9 > ema21 * (1 + self.continuation_ema_sep):
+                order = self._enter_long(close, atr, ts)
+                if order:
+                    orders.append(order)
+            elif ema9 < ema21 * (1 - self.continuation_ema_sep):
+                order = self._enter_short(close, atr, ts)
+                if order:
+                    orders.append(order)
 
         return orders
 

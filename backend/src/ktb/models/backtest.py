@@ -23,7 +23,8 @@ class BacktestRun(Base):
     start_date = Column(DateTime(timezone=True), nullable=False)
     end_date = Column(DateTime(timezone=True), nullable=False)
     status = Column(String(20), nullable=False, default="completed")
-    config_json = Column(Text, nullable=False)  # JSON: BacktestConfig
+    version_name = Column(String(50), nullable=True)
+    config_json = Column(Text, nullable=False)  # JSON: BacktestConfig + version params
     initial_capital = Column(Float, nullable=False)
     final_equity = Column(Float, nullable=False)
     total_return_pct = Column(Float, nullable=False)

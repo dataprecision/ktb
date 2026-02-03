@@ -21,9 +21,10 @@ class BacktestRequest(BaseModel):
     start_date: str  # YYYY-MM-DD
     end_date: str
     initial_capital: float = 3000.0
-    grid_capital: float = 2200.0
-    momentum_capital: float = 400.0
-    arb_capital: float = 200.0
+    grid_capital: float | None = None
+    momentum_capital: float | None = None
+    arb_capital: float | None = None
+    version: str = "v2"
 
 
 class MetricsResponse(BaseModel):
@@ -52,6 +53,7 @@ class BacktestSummary(BaseModel):
     sharpe_ratio: float
     total_trades: int
     created_at: str
+    version_name: str | None = None
 
 
 class BacktestDetail(BacktestSummary):
@@ -86,6 +88,7 @@ class RegimeHistoryResponse(BaseModel):
 async def run_backtest_task(run_id: int, request: BacktestRequest):
     """Execute backtest in background and update the DB record."""
     from ktb.backtesting.engine import BacktestConfig, BacktestEngine
+    from ktb.config.versions import load_version
     from ktb.data.candle_store import CandleStore
     from ktb.data.schemas import Timeframe
     from ktb.models.base import async_session_factory
@@ -96,6 +99,9 @@ async def run_backtest_task(run_id: int, request: BacktestRequest):
             end = datetime.fromisoformat(request.end_date)
             warmup = start - timedelta(days=40)
 
+            # Load strategy version
+            strat_version = load_version(request.version)
+
             store = CandleStore(session)
             candles = await store.get_candles("BTC/USDT", Timeframe.H4, warmup, end)
             funding_raw = await store.get_funding_rates("BTC/USDT", warmup, end)
@@ -103,9 +109,10 @@ async def run_backtest_task(run_id: int, request: BacktestRequest):
 
             config = BacktestConfig(
                 initial_capital=request.initial_capital,
-                grid_capital=request.grid_capital,
-                momentum_capital=request.momentum_capital,
-                arb_capital=request.arb_capital,
+                grid_capital=request.grid_capital or strat_version.capital.grid,
+                momentum_capital=request.momentum_capital or strat_version.capital.momentum,
+                arb_capital=request.arb_capital or strat_version.capital.arb,
+                version=strat_version,
             )
             engine = BacktestEngine(config)
             result = engine.run(candles, funding_rates=funding)
@@ -131,6 +138,13 @@ async def run_backtest_task(run_id: int, request: BacktestRequest):
                 run.total_fees = m.total_fees
                 run.equity_curve_json = json.dumps(result.equity_curve)
                 run.regime_history_json = json.dumps(result.regimes)
+                run.config_json = json.dumps({
+                    "initial_capital": config.initial_capital,
+                    "grid_capital": config.grid_capital,
+                    "momentum_capital": config.momentum_capital,
+                    "arb_capital": config.arb_capital,
+                    "version": strat_version.to_dict(),
+                })
 
                 for trade in result.trades:
                     bt = BacktestTrade(
@@ -165,17 +179,23 @@ async def create_backtest(
     db: AsyncSession = Depends(get_db),
 ):
     """Start a new backtest run (executes in background)."""
+    from ktb.config.versions import load_version
+
+    strat_version = load_version(request.version)
+
     config_dict = {
         "initial_capital": request.initial_capital,
-        "grid_capital": request.grid_capital,
-        "momentum_capital": request.momentum_capital,
-        "arb_capital": request.arb_capital,
+        "grid_capital": request.grid_capital or strat_version.capital.grid,
+        "momentum_capital": request.momentum_capital or strat_version.capital.momentum,
+        "arb_capital": request.arb_capital or strat_version.capital.arb,
+        "version": strat_version.to_dict(),
     }
 
     run = BacktestRun(
         start_date=datetime.fromisoformat(request.start_date),
         end_date=datetime.fromisoformat(request.end_date),
         status="running",
+        version_name=request.version,
         config_json=json.dumps(config_dict),
         initial_capital=request.initial_capital,
         final_equity=0,
@@ -209,6 +229,7 @@ async def create_backtest(
         sharpe_ratio=0,
         total_trades=0,
         created_at=datetime.now().isoformat(),
+        version_name=request.version,
     )
 
 
@@ -231,6 +252,7 @@ async def list_backtests(db: AsyncSession = Depends(get_db)):
             sharpe_ratio=r.sharpe_ratio,
             total_trades=r.total_trades,
             created_at=r.created_at.isoformat() if r.created_at else "",
+            version_name=r.version_name,
         )
         for r in runs
     ]
@@ -254,6 +276,7 @@ async def get_backtest(run_id: int, db: AsyncSession = Depends(get_db)):
         sharpe_ratio=run.sharpe_ratio,
         total_trades=run.total_trades,
         created_at=run.created_at.isoformat() if run.created_at else "",
+        version_name=run.version_name,
         metrics=MetricsResponse(
             total_return_pct=run.total_return_pct,
             annualized_return_pct=run.annualized_return_pct,

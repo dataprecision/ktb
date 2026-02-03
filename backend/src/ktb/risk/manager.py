@@ -1,6 +1,7 @@
 """Risk manager — validates orders and enforces circuit breakers."""
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 from ktb.exchange.interface import Order
 
@@ -15,10 +16,15 @@ class RiskState:
     current_equity: float = 0.0
     momentum_paused: bool = False
     all_paused: bool = False
+    size_reduced: bool = False
 
 
 class RiskManager:
     """Enforce risk rules and circuit breakers."""
+
+    # Ring buffer sizes: at 4h candles, 6 bars = 24h, 42 bars = 7d
+    BARS_24H = 6
+    BARS_7D = 42
 
     def __init__(
         self,
@@ -32,16 +38,28 @@ class RiskManager:
         self.circuit_7d_pct = circuit_7d_pct
         self.circuit_peak_pct = circuit_peak_pct
         self.state = RiskState()
+        self._equity_history: deque[float] = deque(maxlen=self.BARS_7D + 1)
 
     def update_equity(self, equity: float) -> None:
-        """Update current equity and peak."""
+        """Update current equity, peak, and history ring buffer."""
         self.state.current_equity = equity
         if equity > self.state.peak_equity:
             self.state.peak_equity = equity
 
+        self._equity_history.append(equity)
+
+        # Derive 24h-ago and 7d-ago from ring buffer
+        if len(self._equity_history) > self.BARS_24H:
+            self.state.equity_24h_ago = self._equity_history[-self.BARS_24H - 1]
+        if len(self._equity_history) > self.BARS_7D:
+            self.state.equity_7d_ago = self._equity_history[-self.BARS_7D - 1]
+
     def check_circuit_breakers(self) -> None:
         """Check and enforce circuit breakers."""
         equity = self.state.current_equity
+
+        # Reset flags each check (they get re-set if conditions persist)
+        self.state.size_reduced = False
 
         # -15% from peak → PAUSE ALL
         if self.state.peak_equity > 0:
@@ -56,12 +74,11 @@ class RiskManager:
             if change_7d <= self.circuit_7d_pct:
                 self.state.momentum_paused = True
 
-        # -5% in 24h → reduce sizes (handled by strategies checking this flag)
+        # -5% in 24h → reduce position sizes by 50%
         if self.state.equity_24h_ago > 0:
             change_24h = (equity - self.state.equity_24h_ago) / self.state.equity_24h_ago
             if change_24h <= self.circuit_24h_pct:
-                # Signal to reduce position sizes by 50%
-                pass
+                self.state.size_reduced = True
 
     def validate_orders(self, orders: list[Order]) -> list[Order]:
         """Validate and filter orders through risk rules."""
@@ -72,6 +89,9 @@ class RiskManager:
         for order in orders:
             if self.state.momentum_paused and order.strategy == "momentum":
                 continue
+            # Apply 50% size reduction when 24h circuit breaker active
+            if self.state.size_reduced:
+                order.amount *= 0.5
             approved.append(order)
 
         return approved
